@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_odoo_connect" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.inherit.odoo.connect</field>
+        <field name="model">res.config.settings</field>
+        <field name="priority" eval="90"/>
+        <field name="inherit_id" ref="base.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form" position="inside">
+                <app data-string="Odoo Connect" string="Odoo Connect" name="odoo_connect">
+                    <block title="Firebase Cloud Messaging (FCM)" name="odoo_connect_fcm_setting_container">
+                        <setting
+                            id="odoo_connect_push_enabled_setting"
+                            string="Enable Push Notifications"
+                            help="Send FCM HTTP v1 push notifications to registered mobile devices when new Discuss messages are posted."
+                        >
+                            <field name="odoo_connect_push_enabled"/>
+                        </setting>
+                        <setting
+                            id="odoo_connect_firebase_credentials_setting"
+                            string="Firebase Service Account JSON"
+                            help="Paste the Firebase Service Account JSON key (Firebase Console -> Project Settings -> Service Accounts)."
+                            invisible="not odoo_connect_push_enabled"
+                        >
+                            <field
+                                name="odoo_connect_firebase_credentials"
+                                placeholder="{&quot;type&quot;: &quot;service_account&quot;, &quot;project_id&quot;: &quot;...&quot;}"
+                            />
+                            <div class="mt-2">
+                                <button
+                                    name="action_odoo_connect_send_test_push"
+                                    type="object"
+                                    string="Send Test Notification"
+                                    class="btn-secondary"
+                                />
+                            </div>
+                        </setting>
+                    </block>
+                </app>
+            </xpath>
+        </field>
+    </record>
+</odoo>

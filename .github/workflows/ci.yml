@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - develop
+  pull_request:
+    branches:
+      - main
+      - master
+      - develop
+
+jobs:
+  odoo-addon:
+    name: Odoo 18 Addon (Python & XML)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Python syntax (py_compile)
+        run: |
+          python - <<'EOF'
+          import pathlib
+          import py_compile
+          import sys
+
+          addon_dir = pathlib.Path("odoo_addon/odoo_connect")
+          py_files = sorted(addon_dir.rglob("*.py"))
+          if not py_files:
+              print("No Python files found in odoo_addon/odoo_connect", file=sys.stderr)
+              sys.exit(1)
+
+          for py_file in py_files:
+              py_compile.compile(str(py_file), doraise=True)
+              print(f"OK (py_compile): {py_file}")
+          EOF
+
+      - name: Validate XML files
+        run: |
+          python - <<'EOF'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          addon_dir = pathlib.Path("odoo_addon/odoo_connect")
+          xml_files = sorted(addon_dir.rglob("*.xml"))
+          if not xml_files:
+              print("No XML files found in odoo_addon/odoo_connect", file=sys.stderr)
+              sys.exit(1)
+
+          for xml_file in xml_files:
+              ET.parse(xml_file)
+              print(f"OK (XML): {xml_file}")
+          EOF
+
+  flutter-app:
+    name: Flutter App (Analyze & Test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run static analysis
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test

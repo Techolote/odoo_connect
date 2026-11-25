@@ -1,0 +1,147 @@
+import 'package:flutter/foundation.dart';
+
+/// Immutable representation of an Odoo 18 `mail.message`.
+@immutable
+class OdooMessage {
+  const OdooMessage({
+    required this.id,
+    required this.channelId,
+    required this.authorName,
+    required this.authorId,
+    required this.bodyHtml,
+    required this.date,
+    this.attachmentIds = const <int>[],
+    this.isPendingOffline = false,
+  });
+
+  factory OdooMessage.fromJson(
+    Map<String, dynamic> json, {
+    int? fallbackChannelId,
+  }) {
+    int? parsedAuthorId;
+    var parsedAuthorName = 'Odoo';
+
+    final rawAuthor = json['author_id'];
+    if (rawAuthor is List<dynamic> && rawAuthor.length >= 2) {
+      parsedAuthorId = (rawAuthor[0] as num?)?.toInt();
+      parsedAuthorName = (rawAuthor[1] as String?) ?? 'Odoo';
+    } else if (rawAuthor is num) {
+      parsedAuthorId = rawAuthor.toInt();
+      parsedAuthorName = (json['author_name'] as String?) ?? 'Odoo';
+    } else if (json['author_name'] is String) {
+      parsedAuthorName = json['author_name'] as String;
+    } else if (json['email_from'] is String &&
+        (json['email_from'] as String).isNotEmpty) {
+      parsedAuthorName = json['email_from'] as String;
+    }
+
+    final rawAttachments = json['attachment_ids'];
+    final attachments = <int>[];
+    if (rawAttachments is List<dynamic>) {
+      for (final item in rawAttachments) {
+        if (item is num) {
+          attachments.add(item.toInt());
+        } else if (item is Map<String, dynamic> && item['id'] is num) {
+          attachments.add((item['id'] as num).toInt());
+        }
+      }
+    }
+
+    final channelId = (json['channel_id'] as num?)?.toInt() ??
+        (json['res_id'] as num?)?.toInt() ??
+        fallbackChannelId ??
+        0;
+
+    final rawDate = (json['date'] is String ? json['date'] as String : null) ??
+        DateTime.now().toUtc().toIso8601String();
+
+    return OdooMessage(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      channelId: channelId,
+      authorName: parsedAuthorName,
+      authorId: parsedAuthorId,
+      bodyHtml: (json['body'] is String ? json['body'] as String : null) ??
+          (json['body_html'] as String?) ??
+          '',
+      date: _parseOdooDate(rawDate),
+      attachmentIds: List<int>.unmodifiable(attachments),
+      isPendingOffline: (json['is_pending_offline'] as bool?) ?? false,
+    );
+  }
+
+  final int id;
+  final int channelId;
+  final String authorName;
+  final int? authorId;
+  final String bodyHtml;
+  final DateTime date;
+  final List<int> attachmentIds;
+  final bool isPendingOffline;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'channel_id': channelId,
+      'author_name': authorName,
+      'author_id': authorId,
+      'body_html': bodyHtml,
+      'date': date.toUtc().toIso8601String(),
+      'attachment_ids': attachmentIds,
+      'is_pending_offline': isPendingOffline,
+    };
+  }
+
+  OdooMessage copyWith({
+    int? id,
+    int? channelId,
+    String? authorName,
+    int? authorId,
+    String? bodyHtml,
+    DateTime? date,
+    List<int>? attachmentIds,
+    bool? isPendingOffline,
+  }) {
+    return OdooMessage(
+      id: id ?? this.id,
+      channelId: channelId ?? this.channelId,
+      authorName: authorName ?? this.authorName,
+      authorId: authorId ?? this.authorId,
+      bodyHtml: bodyHtml ?? this.bodyHtml,
+      date: date ?? this.date,
+      attachmentIds: attachmentIds ?? this.attachmentIds,
+      isPendingOffline: isPendingOffline ?? this.isPendingOffline,
+    );
+  }
+
+  static DateTime _parseOdooDate(String value) {
+    final normalized =
+        value.contains('T') ? value : '${value.replaceFirst(' ', 'T')}Z';
+    return DateTime.tryParse(normalized)?.toLocal() ?? DateTime.now();
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is OdooMessage &&
+        other.id == id &&
+        other.channelId == channelId &&
+        other.authorName == authorName &&
+        other.authorId == authorId &&
+        other.bodyHtml == bodyHtml &&
+        other.date == date &&
+        listEquals(other.attachmentIds, attachmentIds) &&
+        other.isPendingOffline == isPendingOffline;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        channelId,
+        authorName,
+        authorId,
+        bodyHtml,
+        date,
+        Object.hashAll(attachmentIds),
+        isPendingOffline,
+      );
+}

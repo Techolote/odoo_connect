@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_odoo_connect_device_user,odoo_connect.device.user,model_odoo_connect_device,base.group_user,1,1,1,1
+access_odoo_connect_device_system,odoo_connect.device.system,model_odoo_connect_device,base.group_system,1,1,1,1
