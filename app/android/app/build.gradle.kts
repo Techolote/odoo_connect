@@ -20,6 +20,9 @@ android {
         applicationId = (project.findProperty("APPLICATION_ID") as String?)
             ?.takeIf { it.isNotBlank() }
             ?: "com.odooconnect.odoo_connect"
+        manifestPlaceholders["appName"] = (project.findProperty("APP_NAME") as String?)
+            ?.takeIf { it.isNotBlank() }
+            ?: "Odoo Connect"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 26

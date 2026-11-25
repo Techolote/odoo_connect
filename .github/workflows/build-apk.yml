@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      allow_cleartext_host:
+        description: "IP o dominio local HTTP opcional para pruebas LAN (ej. 192.168.1.84). Dejar vacío en producción."
+        required: false
+        default: ""
+        type: string
 
 jobs:
   build-apk:
@@ -61,6 +66,29 @@ jobs:
             echo "GOOGLE_SERVICES_JSON_B64 secret not set; skipping Firebase Android config injection."
           fi
 
+      - name: Configure optional LAN cleartext host (testing only)
+        env:
+          ALLOW_CLEARTEXT_HOST: ${{ inputs.allow_cleartext_host }}
+        run: |
+          if [ -n "$ALLOW_CLEARTEXT_HOST" ]; then
+            python3 - <<'PY'
+          import os, re, xml.etree.ElementTree as ET
+          host = os.environ["ALLOW_CLEARTEXT_HOST"].strip()
+          if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+              raise SystemExit(f"Invalid allow_cleartext_host: {host!r}")
+          path = "app/android/app/src/main/res/xml/network_security_config.xml"
+          tree = ET.parse(path)
+          root = tree.getroot()
+          dc = root.find("domain-config")
+          if dc is not None and all((d.text or "").strip() != host for d in dc.findall("domain")):
+              el = ET.SubElement(dc, "domain", {"includeSubdomains": "false"})
+              el.text = host
+              ET.indent(tree, space="    ")
+              tree.write(path, encoding="utf-8", xml_declaration=True)
+              print(f"Added cleartext dev host: {host}")
+          PY
+          fi
+
       - name: Install Flutter dependencies
         working-directory: app
         run: flutter pub get
@@ -76,6 +104,7 @@ jobs:
         run: |
           flutter build apk --release \
             -PAPPLICATION_ID="$APPLICATION_ID" \
+            -PAPP_NAME="$APP_NAME" \
             --dart-define=APP_NAME="$APP_NAME" \
             --dart-define=DEFAULT_ODOO_URL="$DEFAULT_ODOO_URL" \
             --dart-define=DEFAULT_ODOO_DB="$DEFAULT_ODOO_DB" \
