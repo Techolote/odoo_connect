@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/app_config.dart';
 import '../../core/utils/result.dart';
 import '../../data/models/server_profile.dart';
+import '../../shared/widgets/avatar_circle.dart';
 import 'auth_controller.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -95,10 +96,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     return Scaffold(
-      body: SafeArea(
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const <double>[0, 0.45],
+            colors: <Color>[
+              colorScheme.primaryContainer.withValues(alpha: 0.55),
+              colorScheme.surface,
+            ],
+          ),
+        ),
+        child: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.fromLTRB(20, 32, 20, 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: Column(
@@ -137,7 +150,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     const _InsecureConnectionBanner(),
                     const SizedBox(height: 16),
                   ],
-                  Form(
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
+                      child: Form(
                     key: _formKey,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -148,7 +164,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           keyboardType: TextInputType.url,
                           textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
-                            labelText: 'Odoo Server URL',
+                            labelText: 'URL del servidor de Odoo',
                             hintText: 'https://erp.company.com',
                             prefixIcon: Icon(Icons.dns_outlined),
                           ),
@@ -160,13 +176,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           controller: _dbController,
                           textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
-                            labelText: 'Database',
+                            labelText: 'Base de datos',
                             hintText: 'odoo_prod',
                             prefixIcon: Icon(Icons.storage_outlined),
                           ),
                           validator: (value) =>
                               (value == null || value.trim().isEmpty)
-                                  ? 'Database name is required.'
+                                  ? 'La base de datos es obligatoria.'
                                   : null,
                         ),
                         const SizedBox(height: 14),
@@ -176,13 +192,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           keyboardType: TextInputType.emailAddress,
                           textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
-                            labelText: 'Email / Username',
+                            labelText: 'Correo / usuario',
                             hintText: 'user@company.com',
                             prefixIcon: Icon(Icons.person_outline_rounded),
                           ),
                           validator: (value) =>
                               (value == null || value.trim().isEmpty)
-                                  ? 'Username is required.'
+                                  ? 'El usuario es obligatorio.'
                                   : null,
                         ),
                         const SizedBox(height: 16),
@@ -191,12 +207,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           segments: const <ButtonSegment<AuthMode>>[
                             ButtonSegment<AuthMode>(
                               value: AuthMode.password,
-                              label: Text('Password'),
+                              label: Text('Contraseña'),
                               icon: Icon(Icons.lock_outline_rounded),
                             ),
                             ButtonSegment<AuthMode>(
                               value: AuthMode.apiKey,
-                              label: Text('API Key (2FA)'),
+                              label: Text('Clave API (2FA)'),
                               icon: Icon(Icons.vpn_key_outlined),
                             ),
                           ],
@@ -216,11 +232,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           onFieldSubmitted: (_) => _submit(),
                           decoration: InputDecoration(
                             labelText: _authMode == AuthMode.apiKey
-                                ? 'Odoo API Key'
-                                : 'Password',
+                                ? 'Clave API de Odoo'
+                                : 'Contraseña',
                             hintText: _authMode == AuthMode.apiKey
-                                ? 'Paste your Odoo 18 API key'
-                                : 'Enter your password',
+                                ? 'Pega tu clave API de Odoo'
+                                : 'Escribe tu contraseña',
                             prefixIcon: Icon(
                               _authMode == AuthMode.apiKey
                                   ? Icons.vpn_key_rounded
@@ -242,17 +258,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           validator: (value) =>
                               (value == null || value.isEmpty)
                                   ? (_authMode == AuthMode.apiKey
-                                      ? 'API key is required.'
-                                      : 'Password is required.')
+                                      ? 'La clave API es obligatoria.'
+                                      : 'La contraseña es obligatoria.')
                                   : null,
                         ),
                         const SizedBox(height: 24),
                         FilledButton(
                           key: const Key('login_submit_button'),
                           onPressed: authState.isLoading ? null : _submit,
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
                           child: authState.isLoading
                               ? SizedBox(
                                   height: 20,
@@ -262,9 +275,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     color: colorScheme.onPrimary,
                                   ),
                                 )
-                              : const Text('Sign In'),
+                              : const Text('Iniciar sesión'),
                         ),
                       ],
+                    ),
+                  ),
                     ),
                   ),
                 ],
@@ -273,19 +288,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ),
         ),
       ),
+      ),
     );
   }
 
   String? _validateUrl(String? value) {
     final trimmed = value?.trim() ?? '';
     if (trimmed.isEmpty) {
-      return 'Server URL is required.';
+      return 'La URL del servidor es obligatoria.';
     }
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
         !(uri.scheme == 'http' || uri.scheme == 'https') ||
         uri.host.isEmpty) {
-      return 'Enter a valid http:// or https:// URL.';
+      return 'Escribe una URL válida que empiece con http:// o https://.';
     }
     return null;
   }
@@ -306,22 +322,36 @@ class _LoginHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: <Widget>[
-        CircleAvatar(
-          radius: 34,
-          backgroundColor: colorScheme.primaryContainer,
-          foregroundColor: colorScheme.onPrimaryContainer,
-          child: const Icon(Icons.forum_rounded, size: 34),
+        Container(
+          width: 84,
+          height: 84,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(26),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[colorScheme.primary, colorScheme.tertiary],
+            ),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: colorScheme.primary.withValues(alpha: 0.35),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Icon(Icons.forum_rounded, size: 42, color: colorScheme.onPrimary),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 18),
         Text(
           appName,
-          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+          style: textTheme.headlineMedium,
           textAlign: TextAlign.center,
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
         Text(
-          'Connect to your corporate Odoo 18 Discuss server',
-          style: textTheme.bodyMedium?.copyWith(
+          'El chat de tu equipo, en tu propio servidor de Odoo',
+          style: textTheme.bodyLarge?.copyWith(
             color: colorScheme.onSurfaceVariant,
           ),
           textAlign: TextAlign.center,
@@ -339,9 +369,12 @@ class _InsecureConnectionBanner extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
-    return Card(
+    return Container(
       key: const Key('insecure_http_warning'),
-      color: colorScheme.errorContainer,
+      decoration: BoxDecoration(
+        color: colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Row(
@@ -353,7 +386,7 @@ class _InsecureConnectionBanner extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Unencrypted HTTP or local server detected. Use HTTPS in production.',
+                'Conexión HTTP sin cifrar o servidor local. Usa HTTPS en producción.',
                 style: textTheme.bodySmall?.copyWith(
                   color: colorScheme.onErrorContainer,
                 ),
@@ -384,35 +417,73 @@ class _SavedProfilesSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(
-          'Saved server profiles',
-          style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 8),
-        ...profiles.map(
-          (profile) => Card(
-            key: ValueKey<String>(profile.id),
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              leading: const Icon(Icons.account_circle_outlined),
-              title: Text(profile.displayLabel),
-              subtitle: Text(
-                profile.serverUrl,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: isLoading ? null : () => onQuickLogin(profile),
-              onLongPress: () => onPrefill(profile),
-              trailing: IconButton(
-                tooltip: 'Remove profile',
-                icon: const Icon(Icons.delete_outline_rounded),
-                onPressed: isLoading ? null : () => onDelete(profile.id),
-              ),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'Continuar como',
+            style: textTheme.titleSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
             ),
+          ),
+        ),
+        Card(
+          child: Column(
+            children: <Widget>[
+              for (var i = 0; i < profiles.length; i++) ...<Widget>[
+                if (i > 0) const Divider(indent: 72),
+                ListTile(
+                  key: ValueKey<String>(profiles[i].id),
+                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+                  leading: AvatarCircle(label: profiles[i].displayLabel, radius: 22),
+                  title: Text(
+                    profiles[i].displayLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    Uri.tryParse(profiles[i].serverUrl)?.host ?? profiles[i].serverUrl,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: isLoading ? null : () => onQuickLogin(profiles[i]),
+                  onLongPress: () => onPrefill(profiles[i]),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      IconButton(
+                        tooltip: 'Eliminar perfil',
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        onPressed: isLoading ? null : () => onDelete(profiles[i].id),
+                      ),
+                      Icon(Icons.chevron_right_rounded, color: colorScheme.outline),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
+          child: Row(
+            children: <Widget>[
+              const Expanded(child: Divider()),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  'o entra con otra cuenta',
+                  style: textTheme.labelMedium?.copyWith(color: colorScheme.outline),
+                ),
+              ),
+              const Expanded(child: Divider()),
+            ],
           ),
         ),
       ],

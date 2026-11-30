@@ -9,12 +9,17 @@ class VoiceNotePlayer extends StatefulWidget {
     super.key,
     required this.audioUrl,
     required this.headers,
-    this.label = 'Voice note',
+    this.label = 'Nota de voz',
+    this.foregroundColor,
   });
 
   final String audioUrl;
   final Map<String, String> headers;
   final String label;
+
+  /// Color of the controls; defaults to the theme primary color. Use the
+  /// bubble's text color so it reads well on outgoing bubbles.
+  final Color? foregroundColor;
 
   @override
   State<VoiceNotePlayer> createState() => _VoiceNotePlayerState();
@@ -98,59 +103,85 @@ class _VoiceNotePlayerState extends State<VoiceNotePlayer> {
         _isLoading = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Unable to play audio attachment.')),
+        const SnackBar(content: Text('No se pudo reproducir el audio.')),
       );
     }
+  }
+
+  String _format(Duration d) {
+    final minutes = d.inMinutes;
+    final seconds = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
   }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final accent = widget.foregroundColor ?? colorScheme.primary;
     final progress = _duration.inMilliseconds > 0
         ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
+    final timeLabel = _duration > Duration.zero
+        ? (_isPlaying || _position > Duration.zero
+            ? _format(_position)
+            : _format(_duration))
+        : widget.label;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(12),
-      ),
+    return SizedBox(
+      width: 230,
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (_isLoading)
-            const SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          else
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              onPressed: _togglePlay,
-              icon: Icon(
-                _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                color: colorScheme.primary,
-              ),
-            ),
-          const SizedBox(width: 6),
+          SizedBox(
+            width: 40,
+            height: 40,
+            child: _isLoading
+                ? Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                  )
+                : Material(
+                    color: accent.withValues(alpha: 0.16),
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _togglePlay,
+                      child: Icon(
+                        _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        color: accent,
+                        size: 26,
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(
-                  widget.label,
-                  style: textTheme.labelMedium,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                LinearProgressIndicator(
-                  value: progress,
+                ClipRRect(
                   borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 4,
+                    color: accent,
+                    backgroundColor: accent.withValues(alpha: 0.2),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: <Widget>[
+                    Icon(Icons.mic_rounded, size: 14, color: accent.withValues(alpha: 0.8)),
+                    const SizedBox(width: 2),
+                    Text(
+                      timeLabel,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: accent.withValues(alpha: 0.85),
+                        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
