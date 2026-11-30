@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 class OfflineBanner extends StatelessWidget {
   const OfflineBanner({
     super.key,
-    this.message = 'Offline mode — showing cached conversations.',
+    this.message = 'Sin conexión — mostrando conversaciones guardadas.',
     this.onRetry,
   });
 
@@ -41,7 +41,7 @@ class OfflineBanner extends StatelessWidget {
               TextButton(
                 onPressed: onRetry,
                 child: Text(
-                  'Retry',
+                  'Reintentar',
                   style: textTheme.labelMedium?.copyWith(
                     color: colorScheme.onTertiaryContainer,
                     fontWeight: FontWeight.w600,

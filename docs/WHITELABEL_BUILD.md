@@ -59,7 +59,7 @@ Reemplaza los recursos de ícono en las carpetas nativas o utiliza `flutter_laun
 
 - **Android:** reemplaza `ic_launcher.png` dentro de `app/android/app/src/main/res/mipmap-*/` (o configura `AppIcon` / adaptive icon en `mipmap-anydpi-v26`).
 - **iOS:** reemplaza las imágenes dentro de `app/ios/Runner/Assets.xcassets/AppIcon.appiconset/`.
-- **Alternativa automatizada:** si configuras `flutter_launcher_icons` en `app/pubspec.yaml`, coloca tu logo cuadrado (1024x1024 px) en `app/assets/icon/app_icon.png` y ejecuta:
+- **Alternativa automatizada (ya configurada):** `flutter_launcher_icons` está en `app/pubspec.yaml`. Reemplaza `app/assets/icon/app_icon.png` (1024x1024 px, sin transparencia), `app_icon_foreground.png` (dibujo con fondo transparente, para el ícono adaptativo de Android) y `app_icon_background.png`, y ejecuta:
   ```bash
   cd app
   dart run flutter_launcher_icons

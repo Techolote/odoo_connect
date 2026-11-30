@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'odoo_attachment.dart';
+
 /// Immutable representation of an Odoo 18 `mail.message`.
 @immutable
 class OdooMessage {
@@ -10,7 +12,8 @@ class OdooMessage {
     required this.authorId,
     required this.bodyHtml,
     required this.date,
-    this.attachmentIds = const <int>[],
+    this.attachments = const <OdooAttachment>[],
+    this.messageType = 'comment',
     this.isPendingOffline = false,
   });
 
@@ -35,14 +38,14 @@ class OdooMessage {
       parsedAuthorName = json['email_from'] as String;
     }
 
-    final rawAttachments = json['attachment_ids'];
-    final attachments = <int>[];
+    final attachments = <OdooAttachment>[];
+    final rawAttachments = json['attachments'] ?? json['attachment_ids'];
     if (rawAttachments is List<dynamic>) {
       for (final item in rawAttachments) {
         if (item is num) {
-          attachments.add(item.toInt());
+          attachments.add(OdooAttachment(id: item.toInt()));
         } else if (item is Map<String, dynamic> && item['id'] is num) {
-          attachments.add((item['id'] as num).toInt());
+          attachments.add(OdooAttachment.fromJson(item));
         }
       }
     }
@@ -64,7 +67,8 @@ class OdooMessage {
           (json['body_html'] as String?) ??
           '',
       date: _parseOdooDate(rawDate),
-      attachmentIds: List<int>.unmodifiable(attachments),
+      attachments: List<OdooAttachment>.unmodifiable(attachments),
+      messageType: (json['message_type'] as String?) ?? 'comment',
       isPendingOffline: (json['is_pending_offline'] as bool?) ?? false,
     );
   }
@@ -75,8 +79,15 @@ class OdooMessage {
   final int? authorId;
   final String bodyHtml;
   final DateTime date;
-  final List<int> attachmentIds;
+  final List<OdooAttachment> attachments;
+  final String messageType;
   final bool isPendingOffline;
+
+  List<int> get attachmentIds =>
+      attachments.map((a) => a.id).toList(growable: false);
+
+  /// System events such as "joined the channel" or "pinned a message".
+  bool get isSystemNotification => messageType == 'notification';
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
@@ -86,7 +97,8 @@ class OdooMessage {
       'author_id': authorId,
       'body_html': bodyHtml,
       'date': date.toUtc().toIso8601String(),
-      'attachment_ids': attachmentIds,
+      'attachments': attachments.map((a) => a.toJson()).toList(growable: false),
+      'message_type': messageType,
       'is_pending_offline': isPendingOffline,
     };
   }
@@ -98,7 +110,8 @@ class OdooMessage {
     int? authorId,
     String? bodyHtml,
     DateTime? date,
-    List<int>? attachmentIds,
+    List<OdooAttachment>? attachments,
+    String? messageType,
     bool? isPendingOffline,
   }) {
     return OdooMessage(
@@ -108,7 +121,8 @@ class OdooMessage {
       authorId: authorId ?? this.authorId,
       bodyHtml: bodyHtml ?? this.bodyHtml,
       date: date ?? this.date,
-      attachmentIds: attachmentIds ?? this.attachmentIds,
+      attachments: attachments ?? this.attachments,
+      messageType: messageType ?? this.messageType,
       isPendingOffline: isPendingOffline ?? this.isPendingOffline,
     );
   }
@@ -129,7 +143,8 @@ class OdooMessage {
         other.authorId == authorId &&
         other.bodyHtml == bodyHtml &&
         other.date == date &&
-        listEquals(other.attachmentIds, attachmentIds) &&
+        listEquals(other.attachments, attachments) &&
+        other.messageType == messageType &&
         other.isPendingOffline == isPendingOffline;
   }
 
@@ -141,7 +156,8 @@ class OdooMessage {
         authorId,
         bodyHtml,
         date,
-        Object.hashAll(attachmentIds),
+        Object.hashAll(attachments),
+        messageType,
         isPendingOffline,
       );
 }

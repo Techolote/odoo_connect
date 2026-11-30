@@ -1,6 +1,6 @@
 {
     'name': 'Odoo Connect',
-    'version': '18.0.1.0.0',
+    'version': '18.0.1.1.0',
     'category': 'Productivity/Discuss',
     'summary': 'Multi-device FCM HTTP v1 push notifications for Odoo Connect mobile app',
     'description': """
@@ -11,8 +11,8 @@ using Firebase Cloud Messaging (FCM HTTP v1 API):
 
 - Multi-device token management per user (`odoo_connect.device`)
 - Authenticated JSON-RPC endpoints for device registration and health checks
-- Automatic non-blocking FCM push dispatch on `discuss.channel` messages
-- Automatic deactivation of expired or unregistered FCM tokens
+- Non-blocking FCM push on `discuss.channel` messages, with the same recipient rules as Odoo Discuss (mentions, mute, notification settings)
+- Automatic deactivation of unregistered and stale (270+ days) FCM tokens
 - Configuration UI in Settings -> Odoo Connect with test push action
     """,
     'author': 'Odoo Connect Contributors',
@@ -24,6 +24,7 @@ using Firebase Cloud Messaging (FCM HTTP v1 API):
     'data': [
         'security/odoo_connect_security.xml',
         'security/ir.model.access.csv',
+        'data/ir_cron.xml',
         'views/odoo_connect_device_views.xml',
         'views/res_config_settings_views.xml',
     ],

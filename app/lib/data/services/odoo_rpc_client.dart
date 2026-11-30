@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/utils/result.dart';
+import '../models/odoo_attachment.dart';
 import '../models/odoo_channel.dart';
 import '../models/odoo_message.dart';
 import '../models/server_profile.dart';
@@ -115,7 +116,7 @@ class OdooRpcClient {
       final data = response.data;
       if (data == null) {
         return const Failure<OdooAuthSession>(
-          'Empty response from Odoo server.',
+          'El servidor de Odoo respondió vacío.',
         );
       }
 
@@ -127,7 +128,7 @@ class OdooRpcClient {
       final result = data['result'];
       if (result is! Map<String, dynamic>) {
         return const Failure<OdooAuthSession>(
-          'Invalid credentials or database name.',
+          'Usuario, contraseña o base de datos incorrectos.',
           code: 'invalid_credentials',
         );
       }
@@ -135,7 +136,7 @@ class OdooRpcClient {
       final uid = (result['uid'] as num?)?.toInt();
       if (uid == null || uid <= 0) {
         return const Failure<OdooAuthSession>(
-          'Invalid credentials or database name.',
+          'Usuario, contraseña o base de datos incorrectos.',
           code: 'invalid_credentials',
         );
       }
@@ -143,7 +144,7 @@ class OdooRpcClient {
       final sessionId = _extractSessionId(response.headers, result);
       if (sessionId.isEmpty) {
         return const Failure<OdooAuthSession>(
-          'Authentication succeeded but no session cookie was returned.',
+          'Se inició sesión, pero el servidor no devolvió la cookie de sesión.',
           code: 'missing_session',
         );
       }
@@ -165,7 +166,7 @@ class OdooRpcClient {
       return Failure<OdooAuthSession>(_mapDioError(e), error: e);
     } catch (e) {
       return Failure<OdooAuthSession>(
-        'Unexpected error while authenticating.',
+        'Error inesperado al iniciar sesión.',
         error: e,
       );
     }
@@ -173,7 +174,7 @@ class OdooRpcClient {
 
   Future<Result<bool>> checkAddonHealth() async {
     if (_baseUrl.isEmpty) {
-      return const Failure<bool>('Odoo server URL is not configured.');
+      return const Failure<bool>('No se ha configurado la URL del servidor de Odoo.');
     }
     try {
       final response = await _dio.post<Map<String, dynamic>>(
@@ -198,13 +199,13 @@ class OdooRpcClient {
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
         return const Failure<bool>(
-          'The odoo_connect addon is not installed on this Odoo server.',
+          'El módulo odoo_connect no está instalado en este servidor de Odoo.',
           code: 'addon_missing',
         );
       }
       return Failure<bool>(_mapDioError(e), error: e);
     } catch (e) {
-      return Failure<bool>('Unable to verify addon health.', error: e);
+      return Failure<bool>('No se pudo verificar el estado del módulo.', error: e);
     }
   }
 
@@ -214,7 +215,7 @@ class OdooRpcClient {
     required String deviceName,
   }) async {
     if (!isConfigured) {
-      return const Failure<void>('Not authenticated.');
+      return const Failure<void>('No has iniciado sesión.');
     }
     try {
       final response = await _dio.post<Map<String, dynamic>>(
@@ -234,13 +235,13 @@ class OdooRpcClient {
     } on DioException catch (e) {
       return Failure<void>(_mapDioError(e), error: e);
     } catch (e) {
-      return Failure<void>('Failed to register device for push.', error: e);
+      return Failure<void>('No se pudo registrar el dispositivo para notificaciones.', error: e);
     }
   }
 
   Future<Result<void>> unregisterDevice({required String fcmToken}) async {
     if (!isConfigured) {
-      return const Failure<void>('Not authenticated.');
+      return const Failure<void>('No has iniciado sesión.');
     }
     try {
       final response = await _dio.post<Map<String, dynamic>>(
@@ -256,51 +257,193 @@ class OdooRpcClient {
     } on DioException catch (e) {
       return Failure<void>(_mapDioError(e), error: e);
     } catch (e) {
-      return Failure<void>('Failed to unregister device.', error: e);
+      return Failure<void>('No se pudo dar de baja el dispositivo.', error: e);
     }
   }
 
+  /// Loads the conversations the current user is a member of, with what the
+  /// list screen needs: display names, unread counters, mute state and the
+  /// last message. Five small RPCs instead of one per channel.
   Future<Result<List<OdooChannel>>> fetchChannels() async {
-    final result = await _callKw(
-      model: 'discuss.channel',
+    // 1. My memberships (pinned conversations only, like Odoo Discuss).
+    final membershipsResult = await _callKw(
+      model: 'discuss.channel.member',
       method: 'search_read',
-      args: const <dynamic>[<dynamic>[]],
+      args: const <dynamic>[
+        <dynamic>[
+          <dynamic>['is_self', '=', true],
+          <dynamic>['is_pinned', '=', true],
+        ],
+      ],
       kwargs: const <String, dynamic>{
         'fields': <String>[
-          'id',
-          'name',
-          'channel_type',
-          'description',
+          'channel_id',
+          'message_unread_counter',
+          'custom_channel_name',
+          'custom_notifications',
+          'mute_until_dt',
           'last_interest_dt',
-          'write_date',
         ],
-        'order': 'last_interest_dt desc, write_date desc',
-        'limit': 100,
+        'limit': 300,
       },
     );
+    if (membershipsResult case Failure<dynamic>(:final message, :final error)) {
+      return Failure<List<OdooChannel>>(message, error: error);
+    }
+    final memberships = _records(membershipsResult.dataOrNull);
+    final membershipByChannel = <int, Map<String, dynamic>>{
+      for (final m in memberships)
+        if (_many2oneId(m['channel_id']) case final int id) id: m,
+    };
+    if (membershipByChannel.isEmpty) {
+      return const Success<List<OdooChannel>>(<OdooChannel>[]);
+    }
+    final channelIds = membershipByChannel.keys.toList(growable: false);
 
-    return result.when(
-      success: (dynamic data) {
-        if (data is! List<dynamic>) {
-          return const Success<List<OdooChannel>>(<OdooChannel>[]);
-        }
-        final channels = data
-            .whereType<Map<String, dynamic>>()
-            .map(OdooChannel.fromJson)
-            .toList(growable: false);
-        return Success<List<OdooChannel>>(channels);
-      },
-      failure: (message, error) => Failure<List<OdooChannel>>(
-        message,
-        error: error,
+    // 2-4. Channel data, other members, and last message id per channel.
+    final responses = await Future.wait(<Future<Result<dynamic>>>[
+      _callKw(
+        model: 'discuss.channel',
+        method: 'read',
+        args: <dynamic>[channelIds],
+        kwargs: const <String, dynamic>{
+          'fields': <String>[
+            'name',
+            'channel_type',
+            'description',
+            'last_interest_dt',
+            'member_count',
+          ],
+        },
       ),
-    );
+      _callKw(
+        model: 'discuss.channel.member',
+        method: 'search_read',
+        args: <dynamic>[
+          <dynamic>[
+            <dynamic>['channel_id', 'in', channelIds],
+            <dynamic>['channel_id.channel_type', 'in', <String>['chat', 'group']],
+            <dynamic>['is_self', '=', false],
+          ],
+        ],
+        kwargs: const <String, dynamic>{
+          'fields': <String>['channel_id', 'partner_id'],
+        },
+      ),
+      _callKw(
+        model: 'mail.message',
+        method: 'read_group',
+        args: <dynamic>[
+          <dynamic>[
+            const <dynamic>['model', '=', 'discuss.channel'],
+            <dynamic>['res_id', 'in', channelIds],
+            const <dynamic>['message_type', 'in', <String>['comment', 'notification']],
+          ],
+          const <String>['id:max'],
+          const <String>['res_id'],
+        ],
+        kwargs: const <String, dynamic>{'lazy': false},
+      ),
+    ]);
+    if (responses.first case Failure<dynamic>(:final message, :final error)) {
+      return Failure<List<OdooChannel>>(message, error: error);
+    }
+    final channelRecords = _records(responses[0].dataOrNull);
+    // Optional enrichments: a failure only degrades names / previews.
+    final otherMembers = _records(responses[1].dataOrNull);
+    final lastMessageIds = <int>[
+      for (final group in _records(responses[2].dataOrNull))
+        if (group['id'] is num) (group['id'] as num).toInt(),
+    ];
+
+    // 5. The last messages themselves.
+    final lastMessageByChannel = <int, Map<String, dynamic>>{};
+    if (lastMessageIds.isNotEmpty) {
+      final lastResult = await _callKw(
+        model: 'mail.message',
+        method: 'read',
+        args: <dynamic>[lastMessageIds],
+        kwargs: const <String, dynamic>{
+          'fields': <String>['res_id', 'body', 'author_id', 'attachment_ids', 'date'],
+        },
+      );
+      for (final msg in _records(lastResult.dataOrNull)) {
+        if (msg['res_id'] is num) {
+          lastMessageByChannel[(msg['res_id'] as num).toInt()] = msg;
+        }
+      }
+    }
+
+    final namesByChannel = <int, List<String>>{};
+    final partnersByChannel = <int, List<int>>{};
+    for (final member in otherMembers) {
+      final channelId = _many2oneId(member['channel_id']);
+      final partner = member['partner_id'];
+      if (channelId == null || partner is! List<dynamic> || partner.length < 2) {
+        continue;
+      }
+      namesByChannel.putIfAbsent(channelId, () => <String>[]).add('${partner[1]}');
+      partnersByChannel
+          .putIfAbsent(channelId, () => <int>[])
+          .add((partner[0] as num).toInt());
+    }
+
+    final now = DateTime.now().toUtc();
+    final channels = <OdooChannel>[];
+    for (final record in channelRecords) {
+      final id = (record['id'] as num).toInt();
+      final membership = membershipByChannel[id] ?? const <String, dynamic>{};
+      final lastMessage = lastMessageByChannel[id];
+
+      final muteUntil = _parseUtc(membership['mute_until_dt']);
+      final isMuted = membership['custom_notifications'] == 'no_notif' ||
+          (muteUntil != null && muteUntil.isAfter(now));
+
+      final lastAuthor = lastMessage?['author_id'];
+      final lastAttachments = lastMessage?['attachment_ids'];
+      final lastDate = (lastMessage?['date'] as String?) ??
+          _stringOrNull(membership['last_interest_dt']) ??
+          _stringOrNull(record['last_interest_dt']);
+
+      channels.add(
+        OdooChannel.fromJson(<String, dynamic>{
+          ...record,
+          'description': _stringOrNull(record['description']) ?? '',
+          'custom_channel_name': membership['custom_channel_name'],
+          'message_unread_counter': membership['message_unread_counter'],
+          'is_muted': isMuted,
+          'member_names': namesByChannel[id] ?? const <String>[],
+          'member_partner_ids': partnersByChannel[id] ?? const <int>[],
+          'last_message_preview': lastMessage != null
+              ? (_stringOrNull(lastMessage['body']) ?? '')
+              : '',
+          'last_message_date': lastDate,
+          'last_message_author_id':
+              lastAuthor is List<dynamic> && lastAuthor.isNotEmpty ? lastAuthor[0] : null,
+          'last_message_author_name':
+              lastAuthor is List<dynamic> && lastAuthor.length > 1 ? '${lastAuthor[1]}' : '',
+          'last_message_has_attachment':
+              lastAttachments is List<dynamic> && lastAttachments.isNotEmpty,
+        }),
+      );
+    }
+
+    channels.sort((a, b) {
+      final aDate = a.lastMessageDate;
+      final bDate = b.lastMessageDate;
+      if (aDate == null && bDate == null) return a.name.compareTo(b.name);
+      if (aDate == null) return 1;
+      if (bDate == null) return -1;
+      return bDate.compareTo(aDate);
+    });
+    return Success<List<OdooChannel>>(List<OdooChannel>.unmodifiable(channels));
   }
 
   Future<Result<List<OdooMessage>>> fetchMessages(
     int channelId, {
     int limit = 30,
     int? beforeId,
+    int? afterId,
   }) async {
     final domain = <dynamic>[
       const <dynamic>['model', '=', 'discuss.channel'],
@@ -309,6 +452,9 @@ class OdooRpcClient {
     ];
     if (beforeId != null) {
       domain.add(<dynamic>['id', '<', beforeId]);
+    }
+    if (afterId != null) {
+      domain.add(<dynamic>['id', '>', afterId]);
     }
 
     final result = await _callKw(
@@ -324,32 +470,114 @@ class OdooRpcClient {
           'body',
           'date',
           'attachment_ids',
+          'message_type',
         ],
         'order': 'id desc',
         'limit': limit,
       },
     );
+    if (result case Failure<dynamic>(:final message, :final error)) {
+      return Failure<List<OdooMessage>>(message, error: error);
+    }
 
-    return result.when(
-      success: (dynamic data) {
-        if (data is! List<dynamic>) {
-          return const Success<List<OdooMessage>>(<OdooMessage>[]);
-        }
-        final messages = data
-            .whereType<Map<String, dynamic>>()
-            .map(
-              (json) => OdooMessage.fromJson(json, fallbackChannelId: channelId),
-            )
-            .toList(growable: false)
-            .reversed
-            .toList(growable: false);
-        return Success<List<OdooMessage>>(messages);
+    final records = _records(result.dataOrNull);
+    final attachmentIds = <int>{
+      for (final record in records)
+        if (record['attachment_ids'] is List<dynamic>)
+          ...(record['attachment_ids'] as List<dynamic>).whereType<num>().map((n) => n.toInt()),
+    };
+    final attachmentsById = await _fetchAttachments(attachmentIds.toList());
+
+    final messages = records
+        .map((json) {
+          final ids = (json['attachment_ids'] as List<dynamic>? ?? const <dynamic>[])
+              .whereType<num>()
+              .map((n) => n.toInt());
+          return OdooMessage.fromJson(
+            <String, dynamic>{
+              ...json,
+              'attachments': <Map<String, dynamic>>[
+                for (final id in ids)
+                  (attachmentsById[id] ?? OdooAttachment(id: id)).toJson(),
+              ],
+            },
+            fallbackChannelId: channelId,
+          );
+        })
+        .toList(growable: false)
+        .reversed
+        .toList(growable: false);
+    return Success<List<OdooMessage>>(messages);
+  }
+
+  /// Marks a conversation as read up to [lastMessageId] (Odoo Discuss route),
+  /// which resets the server-side unread counter for this user.
+  Future<Result<void>> markChannelAsRead(int channelId, int lastMessageId) async {
+    if (!isConfigured) {
+      return const Failure<void>('No has iniciado sesión.', code: 'unauthenticated');
+    }
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_baseUrl/discuss/channel/mark_as_read',
+        data: _jsonRpcBody(<String, dynamic>{
+          'channel_id': channelId,
+          'last_message_id': lastMessageId,
+        }),
+        options: Options(headers: authHeaders),
+      );
+      final rpcError = _extractRpcError(response.data);
+      if (rpcError != null) return Failure<void>(rpcError, code: 'rpc_error');
+      return const Success<void>(null);
+    } on DioException catch (e) {
+      return Failure<void>(_mapDioError(e), error: e);
+    }
+  }
+
+  Future<Map<int, OdooAttachment>> _fetchAttachments(List<int> ids) async {
+    if (ids.isEmpty) return const <int, OdooAttachment>{};
+    final result = await _callKw(
+      model: 'ir.attachment',
+      method: 'read',
+      args: <dynamic>[ids],
+      kwargs: const <String, dynamic>{
+        'fields': <String>['name', 'mimetype', 'file_size'],
       },
-      failure: (message, error) => Failure<List<OdooMessage>>(
-        message,
-        error: error,
-      ),
     );
+    return <int, OdooAttachment>{
+      for (final record in _records(result.dataOrNull))
+        (record['id'] as num).toInt(): OdooAttachment.fromJson(record),
+    };
+  }
+
+  /// Avatar of a partner (user photo). Odoo returns an SVG placeholder when
+  /// there is no photo; callers should fall back to initials on decode errors.
+  String partnerAvatarUrl(int partnerId) =>
+      '$_baseUrl/web/image/res.partner/$partnerId/avatar_128';
+
+  /// Resized image preview of an attachment.
+  String attachmentImageUrl(int attachmentId, {int width = 720}) =>
+      '$_baseUrl/web/image/$attachmentId?width=$width';
+
+  static List<Map<String, dynamic>> _records(dynamic data) {
+    if (data is! List<dynamic>) return const <Map<String, dynamic>>[];
+    return data.whereType<Map<String, dynamic>>().toList(growable: false);
+  }
+
+  static int? _many2oneId(dynamic value) {
+    if (value is List<dynamic> && value.isNotEmpty && value.first is num) {
+      return (value.first as num).toInt();
+    }
+    if (value is num) return value.toInt();
+    return null;
+  }
+
+  static String? _stringOrNull(dynamic value) =>
+      value is String && value.isNotEmpty ? value : null;
+
+  static DateTime? _parseUtc(dynamic value) {
+    if (value is! String || value.isEmpty) return null;
+    final normalized = value.contains('T') ? value : '${value.replaceFirst(' ', 'T')}Z';
+    return DateTime.tryParse(normalized)?.toUtc();
   }
 
   Future<Result<int>> postMessage(
@@ -418,7 +646,7 @@ class OdooRpcClient {
         if (data is List<dynamic> && data.isNotEmpty && data.first is num) {
           return Success<int>((data.first as num).toInt());
         }
-        return const Failure<int>('Attachment upload returned an invalid ID.');
+        return const Failure<int>('La subida del archivo devolvió un ID inválido.');
       },
       failure: (message, error) => Failure<int>(message, error: error),
     );
@@ -431,7 +659,7 @@ class OdooRpcClient {
     required Map<String, dynamic> kwargs,
   }) async {
     if (!isConfigured) {
-      return const Failure<dynamic>('Not authenticated.', code: 'unauthenticated');
+      return const Failure<dynamic>('No has iniciado sesión.', code: 'unauthenticated');
     }
     try {
       final response = await _dio.post<Map<String, dynamic>>(
@@ -447,7 +675,7 @@ class OdooRpcClient {
 
       final data = response.data;
       if (data == null) {
-        return const Failure<dynamic>('Empty response from Odoo.');
+        return const Failure<dynamic>('Odoo respondió vacío.');
       }
 
       final rpcError = _extractRpcError(data);
@@ -459,7 +687,7 @@ class OdooRpcClient {
     } on DioException catch (e) {
       return Failure<dynamic>(_mapDioError(e), error: e);
     } catch (e) {
-      return Failure<dynamic>('Unexpected network error.', error: e);
+      return Failure<dynamic>('Error de red inesperado.', error: e);
     }
   }
 
@@ -503,7 +731,7 @@ class OdooRpcClient {
     if (message is String && message.isNotEmpty) {
       return message;
     }
-    return 'Odoo RPC error.';
+    return 'Error de Odoo.';
   }
 
   String _mapDioError(DioException error) {
@@ -511,16 +739,16 @@ class OdooRpcClient {
       DioExceptionType.connectionTimeout ||
       DioExceptionType.sendTimeout ||
       DioExceptionType.receiveTimeout =>
-        'Connection timed out. Please verify the Odoo server URL.',
+        'Se agotó el tiempo de conexión. Revisa la URL del servidor de Odoo.',
       DioExceptionType.connectionError =>
-        'Unable to reach the Odoo server. Check your network connection.',
+        'No se pudo conectar con el servidor de Odoo. Revisa tu conexión a internet.',
       DioExceptionType.badResponse => switch (error.response?.statusCode) {
-          401 || 403 => 'Session expired or access denied.',
-          404 => 'Requested Odoo endpoint was not found.',
-          final int code when code >= 500 => 'Odoo server error ($code).',
-          final int? code => 'Server responded with status ${code ?? 'error'}.',
+          401 || 403 => 'La sesión expiró o no tienes acceso.',
+          404 => 'No se encontró la ruta solicitada en Odoo.',
+          final int code when code >= 500 => 'Error del servidor de Odoo ($code).',
+          final int? code => 'El servidor respondió con estado ${code ?? 'error'}.',
         },
-      _ => 'Network request failed.',
+      _ => 'Falló la conexión.',
     };
   }
 }

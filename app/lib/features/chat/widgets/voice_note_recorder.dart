@@ -48,7 +48,7 @@ class _VoiceNoteRecorderState extends State<VoiceNoteRecorder> {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Microphone permission is required for voice notes.'),
+            content: Text('Se necesita permiso del micrófono para las notas de voz.'),
           ),
         );
         return;
@@ -79,7 +79,7 @@ class _VoiceNoteRecorderState extends State<VoiceNoteRecorder> {
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Unable to start audio recording.')),
+        const SnackBar(content: Text('No se pudo iniciar la grabación.')),
       );
     }
   }
@@ -131,7 +131,7 @@ class _VoiceNoteRecorderState extends State<VoiceNoteRecorder> {
             ),
           ),
           IconButton(
-            tooltip: 'Stop and send voice note',
+            tooltip: 'Detener y enviar nota de voz',
             onPressed: _stopAndEmit,
             icon: Icon(Icons.stop_circle_rounded, color: colorScheme.error),
           ),
@@ -140,7 +140,7 @@ class _VoiceNoteRecorderState extends State<VoiceNoteRecorder> {
     }
 
     return IconButton(
-      tooltip: 'Record voice note',
+      tooltip: 'Grabar nota de voz',
       onPressed: widget.enabled ? _toggleRecording : null,
       icon: const Icon(Icons.mic_none_rounded),
     );

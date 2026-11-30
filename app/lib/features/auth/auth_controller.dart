@@ -250,7 +250,7 @@ class AuthController extends StateNotifier<AuthState> {
           addonHealthy: healthy,
           addonWarning: healthy
               ? null
-              : 'The odoo_connect addon did not report healthy status.',
+              : 'El módulo odoo_connect no respondió correctamente.',
           clearAddonWarning: healthy,
         );
       },

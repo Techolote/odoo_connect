@@ -3,12 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/utils/html_sanitizer.dart';
 import '../../data/models/odoo_channel.dart';
 import '../../data/repositories/chat_repository.dart';
 import '../auth/auth_controller.dart';
 
-enum ChannelFilter { all, channels, direct }
+enum ChannelFilter { all, unread, direct, channels }
 
 sealed class ChannelsStatus {
   const ChannelsStatus();
@@ -58,34 +57,57 @@ class ChannelsState {
     this.status = const ChannelsLoading(),
     this.channels = const <OdooChannel>[],
     this.filter = ChannelFilter.all,
+    this.query = '',
     this.isWebSocketConnected = false,
   });
 
   final ChannelsStatus status;
   final List<OdooChannel> channels;
   final ChannelFilter filter;
+  final String query;
   final bool isWebSocketConnected;
 
+  bool _matchesFilter(OdooChannel c, ChannelFilter f) => switch (f) {
+        ChannelFilter.all => true,
+        ChannelFilter.unread => c.unreadCount > 0,
+        ChannelFilter.channels => !c.isDirectMessage,
+        ChannelFilter.direct => c.isDirectMessage,
+      };
+
+  int countFor(ChannelFilter f) => switch (f) {
+        ChannelFilter.unread =>
+          channels.where((c) => c.unreadCount > 0).length,
+        _ => channels.where((c) => _matchesFilter(c, f)).length,
+      };
+
+  int get totalUnread =>
+      channels.fold(0, (sum, c) => sum + (c.isMuted ? 0 : c.unreadCount));
+
   List<OdooChannel> get filteredChannels {
-    return switch (filter) {
-      ChannelFilter.all => channels,
-      ChannelFilter.channels =>
-        channels.where((c) => !c.isDirectMessage).toList(growable: false),
-      ChannelFilter.direct =>
-        channels.where((c) => c.isDirectMessage).toList(growable: false),
-    };
+    final needle = query.trim().toLowerCase();
+    return channels
+        .where((c) => _matchesFilter(c, filter))
+        .where(
+          (c) =>
+              needle.isEmpty ||
+              c.name.toLowerCase().contains(needle) ||
+              c.memberNames.any((n) => n.toLowerCase().contains(needle)),
+        )
+        .toList(growable: false);
   }
 
   ChannelsState copyWith({
     ChannelsStatus? status,
     List<OdooChannel>? channels,
     ChannelFilter? filter,
+    String? query,
     bool? isWebSocketConnected,
   }) {
     return ChannelsState(
       status: status ?? this.status,
       channels: channels ?? this.channels,
       filter: filter ?? this.filter,
+      query: query ?? this.query,
       isWebSocketConnected: isWebSocketConnected ?? this.isWebSocketConnected,
     );
   }
@@ -97,6 +119,7 @@ class ChannelsState {
         other.status == status &&
         listEquals(other.channels, channels) &&
         other.filter == filter &&
+        other.query == query &&
         other.isWebSocketConnected == isWebSocketConnected;
   }
 
@@ -105,6 +128,7 @@ class ChannelsState {
         status,
         Object.hashAll(channels),
         filter,
+        query,
         isWebSocketConnected,
       );
 }
@@ -142,50 +166,44 @@ class ChannelsController extends StateNotifier<ChannelsState> {
     _eventsSub = _repository.realtimeEvents.listen(_handleBusEvent);
   }
 
+  Timer? _refreshDebounce;
+
   void _handleBusEvent(Map<String, dynamic> event) {
     if (!mounted) return;
     final message = event['message'];
     if (message is! Map<String, dynamic>) return;
 
     final type = message['type'] as String?;
+    if (type == null) return;
     final payload = message['payload'];
     if (type == 'discuss.channel/new_message' &&
         payload is Map<String, dynamic>) {
+      // Move the conversation to the top right away; the debounced refresh
+      // brings the accurate preview and unread counter.
       final channelId = (payload['id'] as num?)?.toInt();
-      final msgData = payload['message'];
-      if (channelId != null && msgData is Map<String, dynamic>) {
-        final preview = HtmlSanitizer.toPlainText(
-          (msgData['body'] as String?) ?? '',
-          maxLength: 120,
-        );
-        _bumpChannel(channelId, preview: preview);
-        return;
-      }
+      if (channelId != null) _moveToTop(channelId);
     }
-
-    // Fallback refresh for other channel updates.
-    if (type != null && type.contains('channel')) {
-      refresh();
+    if (type.contains('channel')) {
+      _scheduleRefresh();
     }
   }
 
-  void _bumpChannel(int channelId, {required String preview}) {
+  void _scheduleRefresh() {
+    _refreshDebounce?.cancel();
+    _refreshDebounce = Timer(const Duration(milliseconds: 700), refresh);
+  }
+
+  void _moveToTop(int channelId) {
     final index = state.channels.indexWhere((c) => c.id == channelId);
-    if (index == -1) {
-      refresh();
-      return;
-    }
-    final target = state.channels[index].copyWith(
-      lastMessagePreview: preview,
-      lastMessageDate: DateTime.now(),
-      unreadCount: state.channels[index].unreadCount + 1,
+    if (index <= 0) return;
+    final target = state.channels[index].copyWith(lastMessageDate: DateTime.now());
+    state = state.copyWith(
+      channels: <OdooChannel>[
+        target,
+        for (var i = 0; i < state.channels.length; i++)
+          if (i != index) state.channels[i],
+      ],
     );
-    final updated = <OdooChannel>[
-      target,
-      for (var i = 0; i < state.channels.length; i++)
-        if (i != index) state.channels[i],
-    ];
-    state = state.copyWith(channels: updated);
   }
 
   Future<void> loadChannels() async {
@@ -230,7 +248,7 @@ class ChannelsController extends StateNotifier<ChannelsState> {
         if (state.channels.isNotEmpty) {
           state = state.copyWith(
             status: const ChannelsOffline(
-              'Offline mode — showing cached channels.',
+              'Sin conexión — mostrando conversaciones guardadas.',
             ),
           );
         } else {
@@ -244,6 +262,17 @@ class ChannelsController extends StateNotifier<ChannelsState> {
     state = state.copyWith(filter: filter);
   }
 
+  void setQuery(String query) {
+    state = state.copyWith(query: query);
+  }
+
+  OdooChannel? channelById(int id) {
+    for (final channel in state.channels) {
+      if (channel.id == id) return channel;
+    }
+    return null;
+  }
+
   void markChannelRead(int channelId) {
     final updated = state.channels
         .map(
@@ -255,6 +284,7 @@ class ChannelsController extends StateNotifier<ChannelsState> {
 
   @override
   void dispose() {
+    _refreshDebounce?.cancel();
     _eventsSub?.cancel();
     _wsStatusSub?.cancel();
     super.dispose();

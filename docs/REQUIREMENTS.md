@@ -133,9 +133,9 @@ Proveer un repositorio open source listo para que cualquier empresa o equipo de 
 
 ### RA-03 — Envío de Push vía FCM HTTP v1
 - Al crearse un `mail.message` en un `discuss.channel`:
-  - Identificar a los miembros del canal (excluyendo al autor y respetando canales silenciados).
+  - Identificar a los miembros del canal con las mismas reglas que Odoo Discuss (excluyendo al autor, respetando silencios por canal y por usuario, y "solo menciones" en canales públicos), reutilizando `discuss.channel._notify_thread_by_web_push`.
   - Enviar notificación push vía **Firebase Cloud Messaging HTTP v1 API** con payload de datos (`channel_id`, `message_id`, `author_name`, `preview`).
-  - Desactivar automáticamente tokens inválidos o expirados (`UNREGISTERED` / `INVALID_ARGUMENT`).
+  - Desactivar automáticamente tokens inválidos o expirados (`UNREGISTERED`, o `INVALID_ARGUMENT` solo cuando el error se refiere al token) y archivar por cron los tokens sin actividad en 270 días.
   - Ejecución asíncrona/no bloqueante (cola o hilo seguro) para no ralentizar el envío de mensajes en Odoo Web.
 
 ---
@@ -192,7 +192,7 @@ odoo_connect/
 ├── odoo_addon/
 │   └── odoo_connect/             # Módulo instalable en Odoo 18
 │       ├── __manifest__.py
-│       ├── models/               # odoo_connect_device.py, mail_message.py, res_config_settings.py
+│       ├── models/               # odoo_connect_device.py, discuss_channel.py, fcm_service.py, res_config_settings.py
 │       ├── controllers/          # main.py (register/unregister device)
 │       ├── security/             # ir.model.access.csv
 │       ├── views/                # res_config_settings_views.xml

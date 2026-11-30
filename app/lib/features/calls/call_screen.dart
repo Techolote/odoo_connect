@@ -58,16 +58,16 @@ class _CallScreenState extends ConsumerState<CallScreen> {
     final textTheme = Theme.of(context).textTheme;
     final displayName = widget.calleeName?.isNotEmpty == true
         ? widget.calleeName!
-        : 'Channel #${widget.channelId}';
+        : 'Canal #${widget.channelId}';
 
     if (!config.enableVoip) {
       return Scaffold(
-        appBar: AppBar(title: const Text('VoIP Disabled')),
+        appBar: AppBar(title: const Text('Llamadas desactivadas')),
         body: const Center(
           child: Padding(
             padding: EdgeInsets.all(24),
             child: Text(
-              'VoIP calling is disabled in this white-label build (ENABLE_VOIP=false).',
+              'Las llamadas están desactivadas en esta versión de la app (ENABLE_VOIP=false).',
               textAlign: TextAlign.center,
             ),
           ),
@@ -83,7 +83,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
           child: Column(
             children: <Widget>[
               Text(
-                'Odoo VoIP Call',
+                'Llamada de Odoo',
                 style: textTheme.labelLarge?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -111,7 +111,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                 children: <Widget>[
                   _CallControlButton(
                     icon: _isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                    label: _isMuted ? 'Unmute' : 'Mute',
+                    label: _isMuted ? 'Activar micrófono' : 'Silenciar',
                     isActive: _isMuted,
                     onPressed: () {
                       setState(() {
@@ -123,7 +123,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                     icon: _isSpeakerOn
                         ? Icons.volume_up_rounded
                         : Icons.volume_down_rounded,
-                    label: 'Speaker',
+                    label: 'Altavoz',
                     isActive: _isSpeakerOn,
                     onPressed: () {
                       setState(() {
@@ -215,7 +215,7 @@ class _HangupButton extends StatelessWidget {
           icon: const Icon(Icons.call_end_rounded, size: 28),
         ),
         const SizedBox(height: 8),
-        Text('End', style: textTheme.labelMedium),
+        Text('Colgar', style: textTheme.labelMedium),
       ],
     );
   }

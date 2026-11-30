@@ -1,8 +1,17 @@
+from datetime import timedelta
+import logging
+
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
+_logger = logging.getLogger(__name__)
 
 VALID_PLATFORMS = ('android', 'ios')
+# Firebase treats tokens unused for 270 days as expired. The app re-registers
+# on every session start, so last_seen is a reliable activity signal.
+STALE_DEVICE_DAYS = 270
+# Archived devices are kept a while for auditing, then purged.
+ARCHIVED_DEVICE_RETENTION_DAYS = 90
 
 
 class OdooConnectDevice(models.Model):
@@ -152,6 +161,33 @@ class OdooConnectDevice(models.Model):
             'last_seen': fields.Datetime.now(),
         })
         return True
+
+    @api.model
+    def _cron_cleanup_stale_devices(self):
+        """Archive devices not seen in STALE_DEVICE_DAYS and purge old archived ones."""
+        now = fields.Datetime.now()
+        Device = self.sudo().with_context(active_test=False)
+
+        # Purge first, measured from when the device was archived (write_date),
+        # so devices archived below are kept for the full retention period.
+        expired = Device.search([
+            ('active', '=', False),
+            ('write_date', '<', now - timedelta(days=ARCHIVED_DEVICE_RETENTION_DAYS)),
+        ])
+        expired_count = len(expired)
+        expired.unlink()
+
+        stale = Device.search([
+            ('active', '=', True),
+            ('last_seen', '<', now - timedelta(days=STALE_DEVICE_DAYS)),
+        ])
+        stale.write({'active': False})
+
+        if stale or expired_count:
+            _logger.info(
+                'Odoo Connect device cleanup: %d archived as stale, %d purged.',
+                len(stale), expired_count,
+            )
 
 
 class ResUsers(models.Model):

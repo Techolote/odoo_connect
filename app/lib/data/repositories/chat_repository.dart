@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/utils/result.dart';
+import '../models/odoo_attachment.dart';
 import '../models/odoo_channel.dart';
 import '../models/odoo_message.dart';
 import '../services/odoo_rpc_client.dart';
@@ -29,6 +31,10 @@ class ChatRepository {
   String attachmentUrl(int attachmentId) =>
       _rpcClient.attachmentContentUrl(attachmentId);
   Map<String, String> get authHeaders => _rpcClient.authHeaders;
+  String partnerAvatarUrl(int partnerId) =>
+      _rpcClient.partnerAvatarUrl(partnerId);
+  String attachmentImageUrl(int attachmentId, {int width = 720}) =>
+      _rpcClient.attachmentImageUrl(attachmentId, width: width);
 
   List<OdooChannel> getCachedChannels(String profileId) {
     return _cacheService.getCachedChannels(profileId);
@@ -52,6 +58,9 @@ class ChatRepository {
     );
   }
 
+  Future<Result<void>> markChannelAsRead(int channelId, int lastMessageId) =>
+      _rpcClient.markChannelAsRead(channelId, lastMessageId);
+
   List<OdooMessage> getCachedMessages(String profileId, int channelId) {
     final cached = _cacheService.getCachedMessages(profileId, channelId);
     final pending = _cacheService.getPendingMessages(
@@ -66,16 +75,18 @@ class ChatRepository {
     int channelId, {
     int limit = 30,
     int? beforeId,
+    int? afterId,
   }) async {
     final result = await _rpcClient.fetchMessages(
       channelId,
       limit: limit,
       beforeId: beforeId,
+      afterId: afterId,
     );
 
     return result.when(
       success: (messages) async {
-        if (beforeId == null) {
+        if (beforeId == null && afterId == null) {
           await _cacheService.cacheMessages(profileId, channelId, messages);
           final pending = _cacheService.getPendingMessages(
             profileId,
@@ -101,8 +112,14 @@ class ChatRepository {
     required String body,
     required String authorName,
     int? authorId,
-    List<int> attachmentIds = const <int>[],
+    List<OdooAttachment> attachments = const <OdooAttachment>[],
   }) async {
+    final attachmentIds =
+        attachments.map((a) => a.id).toList(growable: false);
+    // Odoo escapes plain-text bodies; mirror that for the optimistic copy.
+    final bodyHtml = body.isEmpty
+        ? ''
+        : '<p>${const HtmlEscape(HtmlEscapeMode.element).convert(body).replaceAll('\n', '<br>')}</p>';
     final postResult = await _rpcClient.postMessage(
       channelId,
       body,
@@ -116,9 +133,9 @@ class ChatRepository {
           channelId: channelId,
           authorName: authorName,
           authorId: authorId,
-          bodyHtml: '<p>$body</p>',
+          bodyHtml: bodyHtml,
           date: DateTime.now(),
-          attachmentIds: attachmentIds,
+          attachments: attachments,
           isPendingOffline: false,
         );
         return Success<OdooMessage>(message);
@@ -129,9 +146,9 @@ class ChatRepository {
           channelId: channelId,
           authorName: authorName,
           authorId: authorId,
-          bodyHtml: '<p>$body</p>',
+          bodyHtml: bodyHtml,
           date: DateTime.now(),
-          attachmentIds: attachmentIds,
+          attachments: attachments,
           isPendingOffline: true,
         );
         await _cacheService.enqueuePendingMessage(profileId, pendingMessage);
@@ -160,6 +177,10 @@ class ChatRepository {
     for (final msg in pending) {
       final plainBody = msg.bodyHtml
           .replaceAll(RegExp(r'^<p>|</p>$'), '')
+          .replaceAll('<br>', '\n')
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&amp;', '&')
           .trim();
       final result = await _rpcClient.postMessage(
         msg.channelId,

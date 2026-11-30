@@ -1,9 +1,11 @@
 from odoo import _, http
 from odoo.exceptions import AccessError, ValidationError
 from odoo.http import request
+from odoo.modules.module import get_manifest
 
-ADDON_VERSION = '18.0.1.0.0'
-VALID_PLATFORMS = ('android', 'ios')
+from ..models.odoo_connect_device import VALID_PLATFORMS
+
+ADDON_VERSION = get_manifest('odoo_connect').get('version', '')
 
 
 class OdooConnectController(http.Controller):
