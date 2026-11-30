@@ -168,40 +168,104 @@ class TestOdooConnect(TransactionCase):
         self.assertLessEqual(len(truncated), 50)
         self.assertTrue(truncated.endswith('…'))
 
-    def test_fcm_dispatch_on_channel_message(self):
-        Device = self.env['odoo_connect.device']
-        Device.register_device(self.user_alice, 'token-alice-msg', 'android', 'Alice Phone')
-        Device.register_device(self.user_bob, 'token-bob-msg', 'ios', 'Bob iPhone')
-
-        channel = self.env['discuss.channel'].sudo().create({
-            'name': 'Engineering',
-            'channel_type': 'channel',
-        })
-        channel.add_members(partner_ids=[
-            self.user_alice.partner_id.id,
-            self.user_bob.partner_id.id,
-        ])
-
+    def _post_and_capture_push(self, channel, author, **post_kwargs):
+        """Post a message as ``author`` and return the mocked send_to_tokens call."""
         from markupsafe import Markup
 
         fcm_service_cls = type(self.env['odoo_connect.fcm.service'])
+        post_kwargs.setdefault('body', Markup('<p>Deployment <b>succeeded</b>!</p>'))
+        post_kwargs.setdefault('message_type', 'comment')
         with patch.object(
             fcm_service_cls,
             'send_to_tokens',
             return_value={'sent': 1, 'failed': 0, 'deactivated': 0},
         ) as mock_send:
-            channel.with_user(self.user_alice).message_post(
-                body=Markup('<p>Deployment <b>succeeded</b>!</p>'),
-                message_type='comment',
-            )
+            channel.with_user(author).message_post(**post_kwargs)
+        return mock_send
 
-        self.assertTrue(mock_send.called)
+    def _create_channel(self, channel_type, name='Engineering'):
+        channel = self.env['discuss.channel'].sudo().create({
+            'name': name,
+            'channel_type': channel_type,
+        })
+        channel.add_members(partner_ids=[
+            self.user_alice.partner_id.id,
+            self.user_bob.partner_id.id,
+        ])
+        return channel
+
+    def _register_alice_and_bob(self):
+        Device = self.env['odoo_connect.device']
+        Device.register_device(self.user_alice, 'token-alice-msg', 'android', 'Alice Phone')
+        Device.register_device(self.user_bob, 'token-bob-msg', 'ios', 'Bob iPhone')
+
+    def _bob_member(self, channel):
+        return channel.channel_member_ids.filtered(
+            lambda m: m.partner_id == self.user_bob.partner_id
+        )
+
+    def test_fcm_dispatch_on_group_message(self):
+        self._register_alice_and_bob()
+        channel = self._create_channel('group')
+
+        mock_send = self._post_and_capture_push(channel, self.user_alice)
+
+        self.assertEqual(mock_send.call_count, 1)
         call_kwargs = mock_send.call_args.kwargs
+        # The author never receives their own message.
         self.assertEqual(call_kwargs['tokens'], ['token-bob-msg'])
+        self.assertEqual(call_kwargs['title'], 'Engineering')
         self.assertEqual(call_kwargs['data']['channel_id'], str(channel.id))
+        self.assertEqual(call_kwargs['data']['channel_type'], 'group')
         self.assertEqual(call_kwargs['data']['author_name'], 'Alice Connect')
         self.assertIn('Deployment', call_kwargs['data']['preview'])
         self.assertNotIn('<b>', call_kwargs['data']['preview'])
+
+    def test_public_channel_defaults_to_mentions_only(self):
+        """Like Odoo Discuss, public channels only notify mentions by default."""
+        self._register_alice_and_bob()
+        channel = self._create_channel('channel')
+
+        mock_send = self._post_and_capture_push(channel, self.user_alice)
+        self.assertFalse(mock_send.called)
+
+        mock_send = self._post_and_capture_push(
+            channel, self.user_alice, partner_ids=[self.user_bob.partner_id.id]
+        )
+        self.assertEqual(mock_send.call_count, 1)
+        self.assertEqual(mock_send.call_args.kwargs['tokens'], ['token-bob-msg'])
+
+        self._bob_member(channel).custom_notifications = 'all'
+        mock_send = self._post_and_capture_push(channel, self.user_alice)
+        self.assertEqual(mock_send.call_count, 1)
+
+    def test_muted_member_not_notified(self):
+        from datetime import timedelta
+        from odoo import fields
+
+        self._register_alice_and_bob()
+        channel = self._create_channel('group')
+        self._bob_member(channel).mute_until_dt = fields.Datetime.now() + timedelta(hours=1)
+
+        mock_send = self._post_and_capture_push(channel, self.user_alice)
+        self.assertFalse(mock_send.called)
+
+    def test_system_notification_not_pushed(self):
+        self._register_alice_and_bob()
+        channel = self._create_channel('group')
+
+        mock_send = self._post_and_capture_push(
+            channel, self.user_alice, message_type='notification'
+        )
+        self.assertFalse(mock_send.called)
+
+    def test_push_disabled_skips_dispatch(self):
+        self._register_alice_and_bob()
+        channel = self._create_channel('group')
+        self.env['ir.config_parameter'].sudo().set_param('odoo_connect.push_enabled', 'False')
+
+        mock_send = self._post_and_capture_push(channel, self.user_alice)
+        self.assertFalse(mock_send.called)
 
     def test_fcm_auto_deactivate_unregistered_token(self):
         Device = self.env['odoo_connect.device']
@@ -229,7 +293,7 @@ class TestOdooConnect(TransactionCase):
         fcm_service = self.env['odoo_connect.fcm.service'].sudo()
         fcm_service_cls = type(fcm_service)
         with patch.object(fcm_service_cls, '_get_access_token', return_value='fake-oauth-token'), \
-                patch('odoo.addons.odoo_connect.models.fcm_service.requests.post', return_value=fake_response):
+                patch('odoo.addons.odoo_connect.models.fcm_service.requests.Session.post', return_value=fake_response):
             result = fcm_service.send_to_tokens(
                 tokens=['token-expired-fcm'],
                 title='Test',
@@ -266,3 +330,62 @@ class TestOdooConnect(TransactionCase):
         self.assertEqual(fake_creds.refresh.call_count, 1)
         fcm_mod._CREDENTIALS_CACHE.clear()
 
+
+    def test_invalid_argument_only_deactivates_on_token_errors(self):
+        from odoo.addons.odoo_connect.models import fcm_service as fcm_mod
+
+        def _response(message):
+            response = MagicMock()
+            response.status_code = 400
+            response.json.return_value = {
+                'error': {'code': 400, 'message': message, 'status': 'INVALID_ARGUMENT'},
+            }
+            return response
+
+        creds_info = json.loads(FAKE_FIREBASE_CREDENTIALS)
+        payload_error = _response('Invalid JSON payload received. Unknown name "foo".')
+        with patch.object(fcm_mod.requests.Session, 'post', return_value=payload_error):
+            result = fcm_mod.send_fcm_http_batch(
+                creds_info, ['tok-1'], 'T', 'B', access_token_getter=lambda _info: 'x'
+            )
+        self.assertEqual(result['invalid_tokens'], [])
+
+        token_error = _response('The registration token is not a valid FCM registration token')
+        with patch.object(fcm_mod.requests.Session, 'post', return_value=token_error):
+            result = fcm_mod.send_fcm_http_batch(
+                creds_info, ['tok-1'], 'T', 'B', access_token_getter=lambda _info: 'x'
+            )
+        self.assertEqual(result['invalid_tokens'], ['tok-1'])
+
+    def test_settings_reject_invalid_credentials(self):
+        settings = self.env['res.config.settings'].create({
+            'odoo_connect_push_enabled': True,
+            'odoo_connect_firebase_credentials': '{"project_id": "only-this"}',
+        })
+        with self.assertRaises(ValidationError):
+            settings.execute()
+
+    def test_cron_cleanup_stale_devices(self):
+        from datetime import timedelta
+        from odoo import fields
+
+        Device = self.env['odoo_connect.device'].sudo()
+        now = fields.Datetime.now()
+        fresh = Device.register_device(self.user_alice, 'token-fresh', 'android')
+        stale = Device.register_device(self.user_alice, 'token-stale', 'android')
+        stale.last_seen = now - timedelta(days=300)
+        old_archived = Device.register_device(self.user_bob, 'token-old-archived', 'ios')
+        old_archived.active = False
+        Device.flush_model()
+        self.env.cr.execute(
+            'UPDATE odoo_connect_device SET write_date = %s WHERE id = %s',
+            (now - timedelta(days=120), old_archived.id),
+        )
+        Device.invalidate_model()
+
+        Device._cron_cleanup_stale_devices()
+
+        self.assertTrue(fresh.active)
+        self.assertFalse(stale.active)
+        self.assertTrue(stale.exists(), 'Just-archived devices must be kept for retention')
+        self.assertFalse(old_archived.exists())
