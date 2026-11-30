@@ -48,10 +48,10 @@ void main() {
     await tester.tap(find.byKey(const Key('login_submit_button')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Server URL is required.'), findsOneWidget);
-    expect(find.text('Database name is required.'), findsOneWidget);
-    expect(find.text('Username is required.'), findsOneWidget);
-    expect(find.text('Password is required.'), findsOneWidget);
+    expect(find.text('La URL del servidor es obligatoria.'), findsOneWidget);
+    expect(find.text('La base de datos es obligatoria.'), findsOneWidget);
+    expect(find.text('El usuario es obligatorio.'), findsOneWidget);
+    expect(find.text('La contraseña es obligatoria.'), findsOneWidget);
 
     await tester.enterText(
       find.byKey(const Key('login_url_field')),
@@ -62,7 +62,7 @@ void main() {
     await tester.tap(find.byKey(const Key('login_submit_button')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Enter a valid http:// or https:// URL.'), findsOneWidget);
+    expect(find.text('Escribe una URL válida que empiece con http:// o https://.'), findsOneWidget);
   });
 
   testWidgets('shows HTTP security warning for http:// and hides for https://',
@@ -92,19 +92,19 @@ void main() {
       (tester) async {
     await tester.pumpWidget(buildTestApp());
 
-    expect(find.text('Password'), findsWidgets);
-    expect(find.text('Odoo API Key'), findsNothing);
+    expect(find.text('Contraseña'), findsWidgets);
+    expect(find.text('Clave API de Odoo'), findsNothing);
 
-    await tester.tap(find.text('API Key (2FA)'));
+    await tester.tap(find.text('Clave API (2FA)'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Odoo API Key'), findsOneWidget);
+    expect(find.text('Clave API de Odoo'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('login_submit_button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('login_submit_button')));
     await tester.pumpAndSettle();
 
-    expect(find.text('API key is required.'), findsOneWidget);
+    expect(find.text('La clave API es obligatoria.'), findsOneWidget);
   });
 }
