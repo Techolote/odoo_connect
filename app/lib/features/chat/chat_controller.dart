@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/utils/result.dart';
+import '../../data/models/odoo_attachment.dart';
 import '../../data/models/odoo_message.dart';
 import '../../data/models/server_profile.dart';
 import '../../data/repositories/chat_repository.dart';
@@ -138,27 +140,88 @@ class ChatController extends StateNotifier<ChatState> {
       if (!mounted) return;
       final message = event['message'];
       if (message is! Map<String, dynamic>) return;
-
-      final type = message['type'] as String?;
+      if (message['type'] != 'discuss.channel/new_message') return;
       final payload = message['payload'];
-      if (type == 'discuss.channel/new_message' &&
-          payload is Map<String, dynamic>) {
-        final targetChannelId = (payload['id'] as num?)?.toInt();
-        final rawMsg = payload['message'];
-        if (targetChannelId == _channelId && rawMsg is Map<String, dynamic>) {
-          final incoming = OdooMessage.fromJson(
-            rawMsg,
-            fallbackChannelId: _channelId,
-          );
-          _appendUniqueMessage(incoming);
-        }
+      if (payload is! Map<String, dynamic>) return;
+      // Odoo 18 sends {"id": channel_id, "data": <Store>}; rather than parsing
+      // the Store format we fetch what is newer than our last message.
+      final targetChannelId = (payload['id'] as num?)?.toInt();
+      if (targetChannelId == _channelId) {
+        _syncNewer();
       }
     });
   }
 
+  bool _isSyncing = false;
+  bool _syncAgain = false;
+
+  Future<void> _syncNewer() async {
+    final profile = _activeProfile;
+    if (profile == null) return;
+    if (_isSyncing) {
+      _syncAgain = true;
+      return;
+    }
+    _isSyncing = true;
+    try {
+      do {
+        _syncAgain = false;
+        final known = state.messages.where((m) => m.id > 0);
+        if (known.isEmpty) {
+          await refresh();
+          continue;
+        }
+        final lastId = known.map((m) => m.id).reduce((a, b) => a > b ? a : b);
+        final result = await _repository.fetchMessages(
+          profile.id,
+          _channelId,
+          limit: 100,
+          afterId: lastId,
+        );
+        if (!mounted) return;
+        if (result case Success<List<OdooMessage>>(:final data)) {
+          for (final incoming in data) {
+            _appendUniqueMessage(incoming);
+          }
+        }
+      } while (_syncAgain && mounted);
+    } finally {
+      _isSyncing = false;
+    }
+  }
+
+  int _lastMarkedReadId = 0;
+
+  /// Tell Odoo we've seen everything up to the newest server message.
+  void _markReadIfNeeded() {
+    var newest = 0;
+    for (final m in state.messages) {
+      if (m.id > newest && !m.isPendingOffline) newest = m.id;
+    }
+    if (newest <= _lastMarkedReadId) return;
+    _lastMarkedReadId = newest;
+    _repository.markChannelAsRead(_channelId, newest).then((result) {
+      // Retry on the next update if we were offline.
+      if (result.isFailure && _lastMarkedReadId == newest) _lastMarkedReadId = 0;
+    });
+  }
+
+  @override
+  set state(ChatState value) {
+    super.state = value;
+    _markReadIfNeeded();
+  }
+
   void _appendUniqueMessage(OdooMessage incoming) {
-    final exists = state.messages.any((m) => m.id == incoming.id);
-    if (exists) return;
+    final index = state.messages.indexWhere((m) => m.id == incoming.id);
+    if (index != -1) {
+      // Replace the optimistic copy with the server version (real attachment
+      // metadata, sanitized body).
+      if (state.messages[index] == incoming) return;
+      final updated = <OdooMessage>[...state.messages]..[index] = incoming;
+      state = state.copyWith(messages: updated);
+      return;
+    }
     state = state.copyWith(
       messages: <OdooMessage>[...state.messages, incoming],
     );
@@ -167,7 +230,7 @@ class ChatController extends StateNotifier<ChatState> {
   Future<void> loadInitial() async {
     final profile = _activeProfile;
     if (profile == null) {
-      state = state.copyWith(status: const ChatError('No active session.'));
+      state = state.copyWith(status: const ChatError('No hay una sesión activa.'));
       return;
     }
 
@@ -207,7 +270,7 @@ class ChatController extends StateNotifier<ChatState> {
         if (state.messages.isNotEmpty) {
           state = state.copyWith(
             status: const ChatOffline(
-              'Offline — new messages will queue and send automatically.',
+              'Sin conexión — tus mensajes se enviarán al reconectar.',
             ),
           );
         } else {
@@ -281,32 +344,39 @@ class ChatController extends StateNotifier<ChatState> {
   Future<String?> sendAttachment({
     required String filename,
     required Uint8List bytes,
-    required String mimeType,
+    String? mimeType,
     String caption = '',
   }) async {
+    final resolvedMimeType = mimeType ?? OdooAttachment.guessMimetype(filename);
     final profile = _activeProfile;
-    if (profile == null || state.isSending) return 'Not signed in.';
+    if (profile == null || state.isSending) return 'No has iniciado sesión.';
 
     state = state.copyWith(isSending: true);
     final uploadResult = await _repository.uploadAttachment(
       channelId: _channelId,
       filename: filename,
       bytes: bytes,
-      mimeType: mimeType,
+      mimeType: resolvedMimeType,
     );
 
     if (!mounted) return null;
 
     return uploadResult.when(
       success: (attachmentId) async {
-        final body = caption.trim().isNotEmpty ? caption.trim() : filename;
         final sendResult = await _repository.sendMessage(
           profileId: profile.id,
           channelId: _channelId,
-          body: body,
+          body: caption.trim(),
           authorName: profile.username,
           authorId: profile.partnerId,
-          attachmentIds: <int>[attachmentId],
+          attachments: <OdooAttachment>[
+            OdooAttachment(
+              id: attachmentId,
+              name: filename,
+              mimetype: resolvedMimeType,
+              fileSize: bytes.length,
+            ),
+          ],
         );
         if (!mounted) return null;
         sendResult.when(
