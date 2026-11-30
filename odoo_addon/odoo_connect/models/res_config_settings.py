@@ -1,4 +1,7 @@
 from odoo import _, api, fields, models
+from odoo.exceptions import ValidationError
+
+from .fcm_service import parse_firebase_credentials
 
 
 class ResConfigSettings(models.TransientModel):
@@ -11,6 +14,7 @@ class ResConfigSettings(models.TransientModel):
     )
     odoo_connect_firebase_credentials = fields.Text(
         string='Firebase Service Account JSON',
+        groups='base.group_system',
     )
 
     @api.model
@@ -24,8 +28,20 @@ class ResConfigSettings(models.TransientModel):
         )
         return res
 
+    def _odoo_connect_parse_credentials(self):
+        """Return the parsed on-screen credentials, or None when the field is empty."""
+        raw = (self.odoo_connect_firebase_credentials or '').strip()
+        if not raw:
+            return None
+        try:
+            return parse_firebase_credentials(raw)
+        except ValueError as exc:
+            raise ValidationError(_('Odoo Connect: %(error)s.', error=exc)) from None
+
     def set_values(self):
         super().set_values()
+        if self.odoo_connect_push_enabled:
+            self._odoo_connect_parse_credentials()
         icp = self.env['ir.config_parameter'].sudo()
         icp.set_param(
             'odoo_connect.firebase_credentials',
@@ -54,6 +70,8 @@ class ResConfigSettings(models.TransientModel):
                 },
             }
 
+        # Test with the credentials currently on screen, even if not saved yet.
+        credentials_info = self._odoo_connect_parse_credentials()
         fcm_service = self.env['odoo_connect.fcm.service'].sudo()
         result = fcm_service.send_to_tokens(
             tokens=devices.mapped('fcm_token'),
@@ -61,6 +79,7 @@ class ResConfigSettings(models.TransientModel):
             body=_('Push notifications are configured correctly.'),
             data={'type': 'test'},
             force=True,
+            credentials_info=credentials_info,
         )
 
         if result['sent'] > 0:

@@ -23,7 +23,11 @@ _logger = logging.getLogger(__name__)
 FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging'
 FCM_ENDPOINT_TEMPLATE = 'https://fcm.googleapis.com/v1/projects/{project_id}/messages:send'
 FCM_TIMEOUT_SECONDS = 5
-INVALID_TOKEN_ERROR_CODES = frozenset({'UNREGISTERED', 'INVALID_ARGUMENT'})
+# UNREGISTERED always means the token is dead. INVALID_ARGUMENT is also returned
+# for malformed payloads, so it only counts when the error is about the token.
+UNREGISTERED_ERROR_CODE = 'UNREGISTERED'
+INVALID_ARGUMENT_ERROR_CODE = 'INVALID_ARGUMENT'
+REQUIRED_CREDENTIAL_KEYS = ('project_id', 'private_key', 'client_email')
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 
 _TOKEN_CACHE_LOCK = threading.Lock()
@@ -90,24 +94,60 @@ def _get_cached_access_token(credentials_info):
             return None
 
 
-def _extract_fcm_error_code(response):
-    """Extract the FCM errorCode or status from an HTTP v1 error response."""
+def _extract_fcm_error(response):
+    """Return ``(error_code, message)`` from an FCM HTTP v1 error response."""
     try:
         body = response.json()
     except (ValueError, AttributeError):
-        return None
+        return None, ''
 
     error = body.get('error') if isinstance(body, dict) else None
     if not isinstance(error, dict):
-        return None
+        return None, ''
 
+    message = str(error.get('message') or '')
     for detail in error.get('details') or []:
         if isinstance(detail, dict) and detail.get('errorCode'):
-            return str(detail['errorCode'])
+            return str(detail['errorCode']), message
 
     if error.get('status'):
-        return str(error['status'])
-    return None
+        return str(error['status']), message
+    return None, message
+
+
+def _extract_fcm_error_code(response):
+    """Extract the FCM errorCode or status from an HTTP v1 error response."""
+    return _extract_fcm_error(response)[0]
+
+
+def _is_invalid_token_error(error_code, message):
+    if error_code == UNREGISTERED_ERROR_CODE:
+        return True
+    return (
+        error_code == INVALID_ARGUMENT_ERROR_CODE
+        and 'registration token' in (message or '').lower()
+    )
+
+
+def parse_firebase_credentials(raw_credentials):
+    """Parse and validate a Firebase Service Account JSON string.
+
+    Raises ``ValueError`` with a human readable (never secret-bearing) message.
+    """
+    try:
+        info = json.loads(raw_credentials)
+    except (TypeError, ValueError):
+        raise ValueError('the Firebase service account credentials contain invalid JSON') from None
+
+    if not isinstance(info, dict):
+        raise ValueError('the Firebase service account credentials must be a JSON object')
+
+    missing_keys = [key for key in REQUIRED_CREDENTIAL_KEYS if not info.get(key)]
+    if missing_keys:
+        raise ValueError(
+            'the Firebase service account JSON is missing required keys: %s' % ', '.join(missing_keys)
+        )
+    return info
 
 
 def _build_fcm_payload(token, title, body, data=None):
@@ -180,36 +220,34 @@ def send_fcm_http_batch(credentials_info, tokens, title, body, data=None, access
         'Content-Type': 'application/json; charset=UTF-8',
     }
 
-    for token in unique_tokens:
-        payload = _build_fcm_payload(token, title, body, data=data)
-        try:
-            response = requests.post(
-                url,
-                headers=headers,
-                json=payload,
-                timeout=FCM_TIMEOUT_SECONDS,
-            )
-        except requests.RequestException as exc:
+    # One session per batch: keeps the TLS connection to FCM alive across tokens.
+    with requests.Session() as session:
+        session.headers.update(headers)
+        for token in unique_tokens:
+            payload = _build_fcm_payload(token, title, body, data=data)
+            try:
+                response = session.post(url, json=payload, timeout=FCM_TIMEOUT_SECONDS)
+            except requests.RequestException as exc:
+                result['failed'] += 1
+                _logger.warning(
+                    'Odoo Connect FCM request failed due to network error (%s).',
+                    type(exc).__name__,
+                )
+                continue
+
+            if response.status_code == 200:
+                result['sent'] += 1
+                continue
+
             result['failed'] += 1
+            error_code, error_message = _extract_fcm_error(response)
             _logger.warning(
-                'Odoo Connect FCM request failed due to network error (%s).',
-                type(exc).__name__,
+                'Odoo Connect FCM delivery failed with HTTP %s (error_code=%s).',
+                response.status_code,
+                error_code or 'UNKNOWN',
             )
-            continue
-
-        if response.status_code == 200:
-            result['sent'] += 1
-            continue
-
-        result['failed'] += 1
-        error_code = _extract_fcm_error_code(response)
-        _logger.warning(
-            'Odoo Connect FCM delivery failed with HTTP %s (error_code=%s).',
-            response.status_code,
-            error_code or 'UNKNOWN',
-        )
-        if error_code in INVALID_TOKEN_ERROR_CODES:
-            result['invalid_tokens'].append(token)
+            if _is_invalid_token_error(error_code, error_message):
+                result['invalid_tokens'].append(token)
 
     return result
 
@@ -241,29 +279,10 @@ class OdooConnectFcmService(models.AbstractModel):
             return None
 
         try:
-            info = json.loads(raw_credentials)
-        except (TypeError, ValueError):
-            _logger.error(
-                'Odoo Connect FCM push failed: Firebase service account credentials contain invalid JSON.'
-            )
+            return parse_firebase_credentials(raw_credentials)
+        except ValueError as exc:
+            _logger.error('Odoo Connect FCM push failed: %s.', exc)
             return None
-
-        if not isinstance(info, dict):
-            _logger.error(
-                'Odoo Connect FCM push failed: Firebase service account credentials must be a JSON object.'
-            )
-            return None
-
-        required_keys = ('project_id', 'private_key', 'client_email')
-        missing_keys = [key for key in required_keys if not info.get(key)]
-        if missing_keys:
-            _logger.error(
-                'Odoo Connect FCM push failed: Firebase service account JSON is missing required keys: %s.',
-                ', '.join(missing_keys),
-            )
-            return None
-
-        return info
 
     @api.model
     def _get_access_token(self, credentials_info):
@@ -296,8 +315,11 @@ class OdooConnectFcmService(models.AbstractModel):
         return _build_fcm_payload(token, title, body, data=data)
 
     @api.model
-    def send_to_tokens(self, tokens, title, body, data=None, force=False):
+    def send_to_tokens(self, tokens, title, body, data=None, force=False, credentials_info=None):
         """Send an FCM HTTP v1 push notification to a list of device tokens.
+
+        ``credentials_info`` overrides the stored service account (used by the
+        settings test button to try credentials before saving them).
 
         Returns a summary dictionary with ``sent``, ``failed``, and ``deactivated`` counts.
         """
@@ -310,7 +332,7 @@ class OdooConnectFcmService(models.AbstractModel):
         if not unique_tokens:
             return result
 
-        credentials_info = self._get_firebase_credentials_info()
+        credentials_info = credentials_info or self._get_firebase_credentials_info()
         if not credentials_info:
             result['failed'] = len(unique_tokens)
             return result
