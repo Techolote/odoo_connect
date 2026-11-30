@@ -42,10 +42,11 @@ class _OdooConnectAppState extends ConsumerState<OdooConnectApp> {
       theme: AppTheme.light(config.primarySeedColor),
       darkTheme: AppTheme.dark(config.primarySeedColor),
       themeMode: ThemeMode.system,
+      locale: const Locale('es'),
       routerConfig: router,
       supportedLocales: const <Locale>[
-        Locale('en'),
         Locale('es'),
+        Locale('en'),
       ],
       localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
         GlobalMaterialLocalizations.delegate,

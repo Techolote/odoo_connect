@@ -137,7 +137,7 @@ class AuthRepository {
         final addonWarning = switch (healthResult) {
           Failure<bool>(:final message) => message,
           Success<bool>(data: false) =>
-            'The odoo_connect addon did not report healthy status.',
+            'El módulo odoo_connect no respondió correctamente.',
           Success<bool>(data: true) => null,
         };
 
@@ -157,7 +157,7 @@ class AuthRepository {
     final savedSecret = await _storage.readSecret(profile.id);
     if (savedSecret == null || savedSecret.isEmpty) {
       return const Failure<LoginOutcome>(
-        'Please enter your password or API key to sign in to this profile.',
+        'Ingresa tu contraseña o clave API para entrar con este perfil.',
         code: 'credentials_required',
       );
     }
@@ -199,7 +199,7 @@ class AuthRepository {
     final token = await _pushService.fetchToken();
     if (token == null || token.isEmpty) {
       return const Failure<void>(
-        'Firebase push token is unavailable on this device.',
+        'El token de notificaciones de Firebase no está disponible en este dispositivo.',
       );
     }
     return _rpcClient.registerDevice(

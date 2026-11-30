@@ -28,7 +28,7 @@ class PushNotificationService {
             localNotifications ?? FlutterLocalNotificationsPlugin();
 
   static const String _androidChannelId = 'odoo_connect_messages';
-  static const String _androidChannelName = 'Odoo Connect Messages';
+  static const String _androidChannelName = 'Mensajes de Odoo Connect';
 
   final FlutterLocalNotificationsPlugin _localNotifications;
 
@@ -56,7 +56,7 @@ class PushNotificationService {
   }
 
   String get defaultDeviceName {
-    if (kIsWeb) return 'Web Browser';
+    if (kIsWeb) return 'Navegador web';
     return '${Platform.operatingSystem} (${Platform.localHostname})';
   }
 
@@ -174,7 +174,7 @@ class PushNotificationService {
       const channel = AndroidNotificationChannel(
         _androidChannelId,
         _androidChannelName,
-        description: 'Corporate chat notifications from Odoo 18 Discuss.',
+        description: 'Notificaciones del chat de la empresa (Odoo Discuss).',
         importance: Importance.high,
       );
       await _localNotifications
@@ -195,7 +195,7 @@ class PushNotificationService {
 
     final title = message.notification?.title ??
         (message.data['author_name'] as String?) ??
-        'New message';
+        'Nuevo mensaje';
     final body = message.notification?.body ??
         (message.data['preview'] as String?) ??
         '';
